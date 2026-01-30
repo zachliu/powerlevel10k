@@ -5517,41 +5517,68 @@ function _p9k_mise_init_meta() {
 function _p9k_mise_parse_version_file() {
   local file=$1
   local -a stat
-  zstat -A stat +mtime $file 2>/dev/null || return
+  zstat -A stat +mtime -- $file 2>/dev/null || return
 
   # Check cache first
   local cached=$_p9k_mise_file2versions[:$file]
+  local file_versions
+
   if [[ $cached == $stat[1]:* ]]; then
-    local file_versions=(${(0)${cached#*:}})
+    file_versions=(${(0)${cached#*:}})
   else
-    local file_versions=()
-    # Read `mise.toml` and extract tool versions
-    { local lines=(${(@)${(@)${(f)"$(<$file)"}%$'\r'}/\#*}) } 2>/dev/null
-    local line
-    for line in $lines; do
-      [[ $line == "[tools]" ]] && continue
-      # Parse key-value pairs (e.g., `python = "3.7.4"`)
-      if [[ $line =~ '^\s*([^#]+?)\s*=\s*"(.*?)"' ]]; then
-        local tool=${match[1]//[[:space:]]/}   # Remove spaces from tool name
-        local version="${match[2]}"            # Preserve full version string
+    file_versions=()
+    local base=${file:t}
 
-        # Retrieve installed versions for this tool
-        local installed=$_p9k_mise_plugins[$tool]
-        [[ -n $installed ]] || continue  # Skip if not installed
+    if [[ $base == .tool-versions ]]; then
+      # asdf format: "<tool> <version...>"
+      local line tool ver
+      local lines
+      { lines=(${(@)${(@)${(f)"$(<$file)"}%$'\r'}/\#*}) } 2>/dev/null
+      for line in $lines; do
+        [[ -z ${line//[[:space:]]/} ]] && continue
+        tool=${line%%[[:space:]]*}
+        ver=${line#*[[:space:]]}
+        ver=${ver%%[[:space:]]##}
+        [[ -n $tool && -n $ver ]] || continue
+        [[ -n $_p9k_mise_plugins[$tool] ]] || continue
+        file_versions+=($tool "$ver")
+      done
 
-        # Ensure the selected version is in installed versions
-        local version_array=("$version")
-        local final_version=${${version_array}[(r)$installed]:-$version}
-
-        file_versions+=($tool "$final_version")
+    elif [[ $base == .*-version ]]; then
+      # Per-tool version file: ".terraform-version" -> tool="terraform"
+      local tool=${${base#.}%-version}
+      local ver
+      ver="$(<"$file")" 2>/dev/null || ver=""
+      ver="${ver%%[$'\r\n']*}"                         # first line only
+      ver="${${ver##[[:space:]]##}%%[[:space:]]##}"    # trim
+      [[ -n $tool && -n $ver ]] || true
+      if [[ -n $tool && -n $ver ]]; then
+        [[ -n $_p9k_mise_plugins[$tool] ]] || return 0
+        file_versions+=($tool "$ver")
       fi
-    done
+
+    else
+      # TOML-ish: mise.toml, .mise.toml, config.toml etc.
+      local line tool ver
+      local lines
+      { lines=(${(@)${(@)${(f)"$(<$file)"}%$'\r'}/\#*}) } 2>/dev/null
+      for line in $lines; do
+        [[ $line == "[tools]" ]] && continue
+        if [[ $line =~ '^[[:space:]]*([^#=]+?)[[:space:]]*=[[:space:]]*"(.*?)"' ]]; then
+          tool=${match[1]//[[:space:]]/}
+          ver="${match[2]}"
+          [[ -n $_p9k_mise_plugins[$tool] ]] || continue
+          file_versions+=($tool "$ver")
+        fi
+      done
+    fi
+
     # Cache the parsed result
     _p9k_mise_file2versions[:$file]=$stat[1]:${(pj:\0:)file_versions}
     _p9k__state_dump_scheduled=1
   fi
 
-  # Store parsed versions per tool, ensuring full string expansion
+  # Store parsed versions per tool (first one wins, like your original)
   local plugin version
   for plugin version in $file_versions; do
     : ${versions[$plugin]=$version}
