@@ -5768,7 +5768,20 @@ function prompt_mise() {
         # Ensure `~/.config/mise/config.toml` is NOT treated as a local mise.toml
         _p9k__mise_dir2files[$dir]=""
       else
-        local files=($dir/mise.toml(N) $dir/.mise.toml(N))
+        local -a files
+
+        # mise native
+        files+=($dir/mise.toml(N) $dir/.mise.toml(N))
+
+        # asdf-style (mise supports this)
+        files+=($dir/.tool-versions(N))
+
+        # legacy per-tool version files (e.g. .terraform-version, .node-version, etc.)
+        local p
+        for p in ${(k)_p9k_mise_plugins}; do
+          files+=($dir/.${p}-version(N))
+        done
+
         _p9k__mise_dir2files[$dir]=$stat[1]:${(pj:\0:)files}
       fi
       # =======================================================================
